@@ -5,7 +5,8 @@ export class WebhookController {
   async getHometaskData(): Promise<Response> {
     const responseData = {
       message: "hello, it-incubator",
-      studentId: "4403"
+      studentId: "4403",
+      bot: "32Dent Rogachev Dental Clinic AI Assistant (RAG)",
     };
 
     return new Response(JSON.stringify(responseData), {

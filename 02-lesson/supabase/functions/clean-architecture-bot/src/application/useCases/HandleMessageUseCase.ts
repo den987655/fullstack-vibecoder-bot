@@ -1,133 +1,130 @@
-import { exchangeRateProvider } from "../../infrastructure/providers/FrankfurterApi.ts";
 import { messageSender } from "../../infrastructure/bot/TelegramSender.ts";
 import { supabaseRepository } from "../../infrastructure/database/SupabaseRepository.ts";
+import { geminiLlmProvider } from "../../infrastructure/providers/GeminiLlmProvider.ts";
+import { generateEmbedding } from "../../../../_shared/gemini.ts";
 
 export class HandleMessageUseCase {
-  async execute(chatId: string | number, text: string, firstName: string = "", lastName: string = "") {
-    // Сохраняем сообщение от пользователя в БД
-    await supabaseRepository.saveClientAndMessage(chatId, firstName, lastName, "user", text, "telegram");
+  async execute(
+    chatId: string | number,
+    text: string,
+    firstName: string = "",
+    lastName: string = ""
+  ) {
+    const rawText = (text || "").trim();
 
-    if (!text) {
-      const resp = "Отправьте текстовое сообщение.";
+    // 1. Сохраняем входящее сообщение пользователя в базе данных (clients и messages)
+    const clientId = await supabaseRepository.saveClientAndMessage(
+      chatId,
+      firstName,
+      lastName,
+      "user",
+      rawText || "[пустое сообщение]",
+      "telegram"
+    );
+
+    if (!rawText) {
+      const resp = "Здравствуйте! Пожалуйста, отправьте текстовое сообщение или вопрос о клинике 32Дент.";
       await messageSender.sendMessage(chatId, resp);
-      await supabaseRepository.saveClientAndMessage(chatId, firstName, lastName, "bot", resp, "telegram");
+      if (clientId) {
+        await supabaseRepository.saveClientAndMessage(chatId, firstName, lastName, "bot", resp, "telegram");
+      }
       return;
     }
 
-    const amountMatch = text.match(/\d+(?:[.,]\d+)?/);
-    const amountStr = amountMatch ? amountMatch[0].replace(",", ".") : "1";
-    const amount = parseFloat(amountStr);
+    // 2. Сразу отправляем статус "печатает...", чтобы пользователь видел реакцию бота
+    await messageSender.sendChatAction(chatId, "typing");
 
-    const currencyMatch = text.match(/[A-Za-z]{3}/);
-
-    if (!currencyMatch) {
-      const resp = "Привет! Напиши мне сумму и код валюты.\n\nНапример: <b>100 EUR</b> или просто <b>GBP</b>.";
-      await messageSender.sendMessage(chatId, resp);
-      await supabaseRepository.saveClientAndMessage(chatId, firstName, lastName, "bot", resp, "telegram");
+    // Обработка системных команд Telegram
+    if (rawText === "/start") {
+      const welcome = `Здравствуйте, <b>${firstName || "уважаемый пациент"}</b>! 👋\n\nЯ — виртуальный консультант стоматологической клиники <b>«32Дент»</b> в городе Рогачёв.\n\nЧем я могу вам помочь?\n🦷 <b>Услуги и лечение:</b> имплантация, лечение кариеса под микроскопом, детская стоматология, чистка Air Flow\n👨‍⚕️ <b>Наши врачи:</b> информация об опыте и специализации\n💰 <b>Цены и прайс-лист:</b> ориентировочная стоимость процедур\n📍 <b>Контакты и адрес:</b> г. Рогачёв, ул. Ленина, 60\n\nЗадайте ваш вопрос, и я подробно на него отвечу!`;
+      await messageSender.sendMessage(chatId, welcome);
+      if (clientId) {
+        await supabaseRepository.saveClientAndMessage(chatId, firstName, lastName, "bot", welcome, "telegram");
+      }
       return;
     }
-
-    const currencyCode = currencyMatch[0].toUpperCase();
 
     try {
-      if (currencyCode === "USD") {
-        const resp = `Это и есть американский доллар! 💵\n<b>${amount} USD</b> = <b>${amount} USD</b>.`;
-        await messageSender.sendMessage(chatId, resp);
-        await supabaseRepository.saveClientAndMessage(chatId, firstName, lastName, "bot", resp, "telegram");
-        return;
+      // 3. Параллельно запускаем:
+      //    а) вычисление вектора эмбеддинга для входящего вопроса
+      //    б) загрузку последних реплик переписки (диалоговой памяти)
+      const [queryEmbedding, chatHistory] = await Promise.all([
+        generateEmbedding(rawText).catch((err) => {
+          console.error("Ошибка векторизации вопроса:", err);
+          return null;
+        }),
+        clientId
+          ? supabaseRepository.getRecentChatHistory(clientId, 8)
+          : Promise.resolve([]),
+      ]);
+
+      // 4. Поиск релевантных статей базы знаний (RAG) через RPC match_articles
+      let matchedArticles: any[] = [];
+      if (queryEmbedding && Array.isArray(queryEmbedding) && queryEmbedding.length > 0) {
+        matchedArticles = await supabaseRepository.matchArticles(queryEmbedding, 0.50, 4);
       }
 
-      const data = await exchangeRateProvider.getLatestRates(currencyCode);
-      const rateVsBase = data.rates[currencyCode];
-      
-      if (!rateVsBase) {
-        const resp = `К сожалению, валюта <b>${currencyCode}</b> не найдена в базе ЕЦБ.\n\nПопробуйте популярные: EUR, GBP, JPY, AUD, CAD...`;
-        await messageSender.sendMessage(chatId, resp);
-        await supabaseRepository.saveClientAndMessage(chatId, firstName, lastName, "bot", resp, "telegram");
-        return;
+      // Отправляем еще раз статус "typing", если поиск/генерация занимает время
+      await messageSender.sendChatAction(chatId, "typing");
+
+      // 5. Генерация ответа через Gemini LLM с передачей контекста и памяти
+      const reply = await geminiLlmProvider.generateResponse(
+        rawText,
+        chatHistory,
+        matchedArticles
+      );
+
+      // 6. Отправка ответа в Telegram пользователю
+      await messageSender.sendMessage(chatId, reply);
+
+      // 7. Сохранение ответа бота в базу данных для истории и оператора
+      if (clientId) {
+        await supabaseRepository.saveClientAndMessage(
+          chatId,
+          firstName,
+          lastName,
+          "bot",
+          reply,
+          "telegram"
+        );
       }
-
-      const toUsd = (amount / rateVsBase).toFixed(2);
-      const fromUsd = (amount * rateVsBase).toFixed(2);
-
-      const resp = `💱 <b>Конвертация: ${currencyCode} ↔ USD</b>\n                    \n💵 <b>${amount} ${currencyCode}</b> = <b>${toUsd} USD</b>\n💵 <b>${amount} USD</b> = <b>${fromUsd} ${currencyCode}</b>\n\n<i>Справочно: 1 USD = ${rateVsBase} ${currencyCode}</i>`;
-
-      const replyMarkup = {
-        inline_keyboard: [[
-          { text: "🔄 Обратный курс", callback_data: `rev|${currencyCode}|${amount}|${rateVsBase}` }
-        ]]
-      };
-
-      await messageSender.sendMessage(chatId, resp, { reply_markup: replyMarkup });
-      await supabaseRepository.saveClientAndMessage(chatId, firstName, lastName, "bot", resp, "telegram");
-
     } catch (error: any) {
-      console.error("Ошибка в Use Case (execute):", error.message);
-      const resp = "Упс, не смог получить свежие курсы валют. Попробуйте позже!";
-      await messageSender.sendMessage(chatId, resp);
-      await supabaseRepository.saveClientAndMessage(chatId, firstName, lastName, "bot", resp, "telegram");
+      console.error("Ошибка в HandleMessageUseCase:", error?.message || error);
+      const fallback = "Извините, произошла техническая заминка при обработке запроса. Вы можете связаться с администратором клиники «32Дент» напрямую по телефону: <b>+375 (44) 744-40-33</b>.";
+      await messageSender.sendMessage(chatId, fallback);
+      if (clientId) {
+        await supabaseRepository.saveClientAndMessage(
+          chatId,
+          firstName,
+          lastName,
+          "bot",
+          fallback,
+          "telegram"
+        );
+      }
     }
   }
 
   async handleCallback(query: any) {
     const data = query.data;
-    const chatId = query.message.chat.id;
-    const messageId = query.message.message_id;
+    const chatId = query.message?.chat?.id;
     const firstName = query.from?.first_name || "";
     const lastName = query.from?.last_name || "";
 
-    if (!data) return;
+    if (!data || !chatId) return;
 
-    // Считаем нажатие на инлайн кнопку сообщением от пользователя
-    await supabaseRepository.saveClientAndMessage(chatId, firstName, lastName, "user", `[кнопка] ${data}`, "telegram");
+    await supabaseRepository.saveClientAndMessage(
+      chatId,
+      firstName,
+      lastName,
+      "user",
+      `[кнопка] ${data}`,
+      "telegram"
+    );
 
-    try {
-      if (data.startsWith("rev|") || data.startsWith("fwd|")) {
-        const parts = data.split("|");
-        const mode = parts[0];
-        const currencyCode = parts[1];
-        const amount = parseFloat(parts[2]);
-        const rateVsBase = parseFloat(parts[3]);
-
-        if (rateVsBase === 0) throw new Error("Деление на ноль недопустимо");
-
-        const toUsd = (amount / rateVsBase).toFixed(2);
-        const fromUsd = (amount * rateVsBase).toFixed(2);
-
-        let messageText = "";
-        let replyMarkup = {};
-
-        if (mode === "rev") {
-          const reverseRate = 1 / rateVsBase;
-          messageText = `💱 <b>Обратный курс: USD ↔ ${currencyCode}</b>\n                    \n💵 <b>${toUsd} USD</b> = <b>${amount} ${currencyCode}</b>\n💵 <b>${fromUsd} ${currencyCode}</b> = <b>${amount} USD</b>\n\n<i>Справочно: 1 ${currencyCode} = ${reverseRate.toFixed(5)} USD</i>`;
-
-          replyMarkup = {
-            inline_keyboard: [[
-              { text: "🔙 Прямой курс", callback_data: `fwd|${currencyCode}|${amount}|${rateVsBase}` }
-            ]]
-          };
-        } else {
-          messageText = `💱 <b>Конвертация: ${currencyCode} ↔ USD</b>\n                    \n💵 <b>${amount} ${currencyCode}</b> = <b>${toUsd} USD</b>\n💵 <b>${amount} USD</b> = <b>${fromUsd} ${currencyCode}</b>\n\n<i>Справочно: 1 USD = ${rateVsBase} ${currencyCode}</i>`;
-
-          replyMarkup = {
-            inline_keyboard: [[
-              { text: "🔄 Обратный курс", callback_data: `rev|${currencyCode}|${amount}|${rateVsBase}` }
-            ]]
-          };
-        }
-
-        await messageSender.editMessageText(chatId, messageId, messageText, { reply_markup: replyMarkup });
-        await messageSender.answerCallbackQuery(query.id);
-        
-        await supabaseRepository.saveClientAndMessage(chatId, firstName, lastName, "bot", messageText, "telegram");
-      } else {
-        await messageSender.answerCallbackQuery(query.id, "Неизвестная кнопка", true);
-      }
-    } catch (error: any) {
-      console.error("Ошибка в Use Case (handleCallback):", error.message);
-      await messageSender.answerCallbackQuery(query.id, "Ошибка при пересчете курса", true);
-    }
+    await messageSender.sendMessage(chatId, `Вы выбрали: <b>${data}</b>`);
   }
 }
 
 export const handleMessageUseCase = new HandleMessageUseCase();
+export const messageUseCase = handleMessageUseCase;
