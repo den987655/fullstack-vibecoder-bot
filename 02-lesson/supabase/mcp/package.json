@@ -1,0 +1,1 @@
+{  "name": "supabase-mcp-server",  "version": "1.0.0",  "description": "Локальный изолированный MCP-сервер для CRUD-операций базы знаний Supabase",  "main": "server.js",  "type": "module",  "scripts": {    "start": "node server.js"  },  "dependencies": {    "@modelcontextprotocol/sdk": "^1.32.2",    "@supabase/supabase-js": "^2.119.0",    "dotenv": "^16.5.0"  }}
