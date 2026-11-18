@@ -1,0 +1,1 @@
+import { supabase } from "../../config/supabaseClient.js";/** * 5. Удалить статью из базы знаний по ID */export async function deleteArticle(id) {  const numericId = Number(id);  const { error } = await supabase.from("articles").delete().eq("id", numericId);  if (error) throw error;  return { success: true, deletedId: numericId };}
