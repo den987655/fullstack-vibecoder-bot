@@ -1,0 +1,1 @@
+import { articlesRepository } from "../adapters/articles.repository.ts";import { type Article, ArticleNotFoundError } from "../article.ts";export const getArticleUseCase = {  async execute(id: number): Promise<Article> {    const article = await articlesRepository.getById(id);    if (!article) {      throw new ArticleNotFoundError(id);    }    return article;  },};

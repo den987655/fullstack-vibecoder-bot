@@ -1,0 +1,1 @@
+import { messagesRepository } from "../adapters/messages.repository.ts";import type { Message } from "../client.ts";export const listMessagesUseCase = {  async execute(input?: { clientId?: number | null }): Promise<Message[]> {    return await messagesRepository.list(input?.clientId);  },};

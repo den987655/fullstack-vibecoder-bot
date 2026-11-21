@@ -1,21 +1,21 @@
-console.log("Hello from Functions!");
+import "@supabase/functions-js/edge-runtime.d.ts";
+import { withSupabase } from "@supabase/server";
 
-Deno.serve(async (req) => {
-  let name = 'World';
+export default {
+  fetch: withSupabase({ auth: "none" }, async (req: Request) => {
+    let name = "World";
 
-  if (req.method === 'POST') {
-    try {
-      const data = await req.json();
-      if (data && data.name) {
-        name = data.name;
+    if (req.method === "POST") {
+      try {
+        const data = await req.json();
+        if (data && data.name) {
+          name = data.name;
+        }
+      } catch {
+        // Игнорируем ошибку парсинга
       }
-    } catch(e) {
-      // Игнорируем ошибку парсинга
     }
-  }
 
-  return new Response(
-      JSON.stringify({ message: `Hello ${name}!` }),
-      { headers: { "Content-Type": "application/json" } }
-  );
-});
+    return Response.json({ message: `Hello ${name}!` }, { status: 200 });
+  }),
+};

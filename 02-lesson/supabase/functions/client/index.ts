@@ -1,33 +1,19 @@
-﻿import { corsHeaders, requireAuth } from "../_shared/auth.ts";
+﻿import "@supabase/functions-js/edge-runtime.d.ts";
+import { withSupabase } from "@supabase/server";
+import { listClientsUseCase } from "../../modules/clients/application/list-clients.use-case.ts";
 
-Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
-
-  try {
-    // Проверка авторизации: доступ к списку клиентов только для авторизованных пользователей
-    const { supabaseClient: supabase } = await requireAuth(req);
-
-    // Возвращаем всех клиентов, сортируя от самого недавнего (по last_message_at)
-    const { data, error } = await supabase
-      .from("clients")
-      .select("*")
-      .order("last_message_at", { ascending: false });
-
-    if (error) throw error;
-
-    return new Response(JSON.stringify(data ?? []), {
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-      status: 200,
-    });
-  } catch (error: any) {
-    if (error instanceof Response) {
-      return error;
+export default {
+  fetch: withSupabase({ auth: "user" }, async (req: Request) => {
+    if (req.method !== "GET") {
+      return Response.json({ error: "Method Not Allowed" }, { status: 405 });
     }
-    return new Response(JSON.stringify({ error: error.message }), {
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-      status: 500,
-    });
-  }
-});
+
+    try {
+      const clients = await listClientsUseCase.execute();
+      return Response.json(clients, { status: 200 });
+    } catch (err: any) {
+      console.error("Client function error:", err);
+      return Response.json({ error: err.message || "Internal server error" }, { status: 500 });
+    }
+  }),
+};

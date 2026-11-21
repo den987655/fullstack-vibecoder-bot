@@ -1,0 +1,1 @@
+import { articlesRepository } from "../adapters/articles.repository.ts";import type { ArticleListItem, ListArticlesFilter } from "../article.ts";export const listArticlesUseCase = {  async execute(filter: ListArticlesFilter = {}): Promise<ArticleListItem[]> {    return await articlesRepository.list(filter);  },};

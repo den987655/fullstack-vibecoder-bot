@@ -1,0 +1,1 @@
+export interface HometaskData {  message: string;  studentId: string;  bot: string;}export const getHometaskUseCase = {  execute(): HometaskData {    return {      message: "hello, it-incubator",      studentId: "4403",      bot: "32Dent Rogachev Dental Clinic AI Assistant (RAG)",    };  },};

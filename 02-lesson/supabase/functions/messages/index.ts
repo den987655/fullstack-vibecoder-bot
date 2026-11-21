@@ -1,43 +1,23 @@
-﻿import { corsHeaders, requireAuth } from "../_shared/auth.ts";
+﻿import "@supabase/functions-js/edge-runtime.d.ts";
+import { withSupabase } from "@supabase/server";
+import { listMessagesUseCase } from "../../modules/clients/application/list-messages.use-case.ts";
 
-Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
-
-  try {
-    // Проверка авторизации: доступ к сообщениям только для авторизованных пользователей
-    const { supabaseClient: supabase } = await requireAuth(req);
-
-    // Получаем параметр clientId из строки запроса
-    const url = new URL(req.url);
-    const clientId = url.searchParams.get("clientId");
-
-    let query = supabase
-      .from("messages")
-      .select("*")
-      .order("created_at", { ascending: false });
-
-    // Если передан конкретный клиент, фильтруем сообщения по нему
-    if (clientId) {
-      query = query.eq("client_id", clientId);
+export default {
+  fetch: withSupabase({ auth: "user" }, async (req: Request) => {
+    if (req.method !== "GET") {
+      return Response.json({ error: "Method Not Allowed" }, { status: 405 });
     }
 
-    const { data, error } = await query;
+    try {
+      const url = new URL(req.url);
+      const clientIdParam = url.searchParams.get("clientId");
+      const clientId = clientIdParam ? Number(clientIdParam) : null;
 
-    if (error) throw error;
-
-    return new Response(JSON.stringify(data ?? []), {
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-      status: 200,
-    });
-  } catch (error: any) {
-    if (error instanceof Response) {
-      return error;
+      const messages = await listMessagesUseCase.execute({ clientId });
+      return Response.json(messages, { status: 200 });
+    } catch (err: any) {
+      console.error("Messages function error:", err);
+      return Response.json({ error: err.message || "Internal server error" }, { status: 500 });
     }
-    return new Response(JSON.stringify({ error: error.message }), {
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-      status: 500,
-    });
-  }
-});
+  }),
+};

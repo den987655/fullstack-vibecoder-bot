@@ -1,0 +1,1 @@
+import { clientsRepository } from "../adapters/clients.repository.ts";import type { Client } from "../client.ts";export const listClientsUseCase = {  async execute(): Promise<Client[]> {    return await clientsRepository.list();  },};
