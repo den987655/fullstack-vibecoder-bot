@@ -100,7 +100,7 @@ api_url = "http://127.0.0.1"
 openai_api_key = "env(OPENAI_API_KEY)"
 
 # Email testing server. Emails sent by the local Dev database will be captured here.
-[inbucket]
+[local_smtp]
 enabled = true
 # Port to use for the email testing server web interface.
 port = 54324
@@ -351,7 +351,7 @@ redirect_uri = ""
 [edge_runtime]
 enabled = true
 # Configure one of the supported policies: `all_packages`, `allow_list`, `deno_standard`.
-policy = "all_packages"
+policy = "per_worker"
 # Port to attach the Chrome inspector for debugging edge functions.
 inspector_port = 8083
 # The Deno major version to use.
